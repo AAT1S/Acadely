@@ -35,15 +35,20 @@ A.onAuthStateChanged(auth,async u=>{
  try{
   let p=await F.getDoc(ref);has=p.exists();
   if(!has){
-   if(picked()==='teacher')throw new Error('Новый учитель сначала регистрируется как ученик, затем ему меняют роль в админ-панели');
+   const name=regName||u.email;
+   if(picked()==='teacher'){
+    const w=F.writeBatch(db);w.set(ref,{name,email:u.email,role:'teacher',group:''});w.set(F.doc(db,'config','owner'),{uid:u.uid});
+    await w.commit().catch(x=>{throw x.code==='permission-denied'?new Error('Учитель уже зарегистрирован (или не опубликованы новые правила). Войдите в его аккаунт'):x});
+   }else{
    const code=$('#code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
    const inv=code?await F.getDoc(F.doc(db,'invites',code)):null;
    if(!inv?.exists())throw new Error('Введите верный код приглашения');
    const {role,group}=inv.data();
    if(role!==picked())throw new Error('Этот код для другой роли');
    const w=F.writeBatch(db);w.set(ref,{name:regName||u.email,email:u.email,role,group,code});
-   if(role==='teacher')w.delete(inv.ref);
-   await w.commit();p=await F.getDoc(ref);has=true;
+   await w.commit();
+   }
+   p=await F.getDoc(ref);has=true;
   }
   me={id:u.uid,...p.data()};
   if(me.archived)throw new Error('Аккаунт заблокирован');
