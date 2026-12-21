@@ -23,8 +23,7 @@ const setTheme=d=>{document.documentElement.classList.toggle('dark',d);try{local
 try{setTheme(!!localStorage.dark)}catch{}
 $('#theme').onclick=()=>setTheme(!document.documentElement.classList.contains('dark'));
 
-const sync=()=>$('#code').hidden=$('#role').value!=='student';
-$('#role').onchange=sync;sync();
+const picked=()=>$('[name=role]:checked').value;
 $('#auth').onsubmit=e=>{e.preventDefault();form=true;regName='';A.signInWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
 $('#reg').onclick=()=>{regName=$('#name').value.trim();if(!regName)return alert('Введите имя');form=true;A.createUserWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
 $('#reset').onclick=()=>A.sendPasswordResetEmail(auth,$('#email').value).then(()=>alert('Если аккаунт существует, письмо для сброса отправлено')).catch(fail);
@@ -36,20 +35,20 @@ A.onAuthStateChanged(auth,async u=>{
  try{
   let p=await F.getDoc(ref);has=p.exists();
   if(!has){
-   if($('#role').value==='teacher')throw new Error('Новый учитель сначала регистрируется как ученик, затем ему меняют роль в админ-панели');
+   if(picked()==='teacher')throw new Error('Новый учитель сначала регистрируется как ученик, затем ему меняют роль в админ-панели');
    const code=$('#code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
    const inv=code?await F.getDoc(F.doc(db,'invites',code)):null;
    if(!inv?.exists())throw new Error('Введите верный код приглашения');
    const {role,group}=inv.data();
-   if(role!==$('#role').value)throw new Error('Этот код для другой роли');
+   if(role!==picked())throw new Error('Этот код для другой роли');
    const w=F.writeBatch(db);w.set(ref,{name:regName||u.email,email:u.email,role,group,code});
    if(role==='teacher')w.delete(inv.ref);
    await w.commit();p=await F.getDoc(ref);has=true;
   }
   me={id:u.uid,...p.data()};
   if(me.archived)throw new Error('Аккаунт заблокирован');
-  if(form&&me.role!==$('#role').value)throw new Error('Выбрана не та роль');
-  $('#auth').reset();sync();form=false;tab='dash';await load();
+  if(form&&me.role!==picked())throw new Error('Выбрана не та роль');
+  $('#auth').reset();form=false;tab='dash';await load();
  }catch(e){
   fail(e);
   // не оставляем пустой аккаунт после неудачной регистрации
