@@ -1,0 +1,143 @@
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import * as A from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import * as F from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// ВСТАВЬТЕ СВОИ ДАННЫЕ из консоли Firebase
+const app=initializeApp({apiKey:"ВАШ_КЛЮЧ",authDomain:"ВАШ_ПРОЕКТ.firebaseapp.com",projectId:"ВАШ_ПРОЕКТ",appId:"ВАШ_APP_ID"});
+const auth=A.getAuth(app),db=F.getFirestore(app);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const day=d=>d.toLocaleDateString('sv');
+let me,D={},tab='dash',off=0,week=false,regName='';
+const T=()=>me.role==='teacher';
+const fail=e=>alert('Ошибка: '+(e.code||e.message));
+
+const setTheme=d=>{document.documentElement.classList.toggle('dark',d);try{localStorage.dark=d?1:''}catch{}};
+try{setTheme(!!localStorage.dark)}catch{}
+$('#theme').onclick=()=>setTheme(!document.documentElement.classList.contains('dark'));
+
+$('#auth').onsubmit=e=>{e.preventDefault();A.signInWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
+$('#reg').onclick=()=>{regName=$('#name').value.trim();if(!regName)return alert('Введите имя');A.createUserWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
+$('#reset').onclick=()=>A.sendPasswordResetEmail(auth,$('#email').value).then(()=>alert('Если аккаунт существует, письмо для сброса отправлено')).catch(fail);
+
+A.onAuthStateChanged(auth,async u=>{
+ $('#auth').hidden=!!u;$('#app').hidden=!u;
+ if(!u){me=null;$('#view').innerHTML='';return}
+ try{
+  const ref=F.doc(db,'users',u.uid);let s=await F.getDoc(ref);
+  if(!s.exists()){await F.setDoc(ref,{name:regName||u.email,email:u.email,role:'student',group:''});s=await F.getDoc(ref)}
+  me={id:u.uid,...s.data()};tab='dash';await load();
+ }catch(e){fail(e)}
+});
+
+async function get(c,mine){
+ const r=F.collection(db,c),s=await F.getDocs(mine&&!T()?F.query(r,F.where('uid','==',me.id)):r);
+ return s.docs.map(d=>({id:d.id,...d.data()}));
+}
+async function load(){
+ D.grades=await get('grades',1);D.tasks=await get('tasks');D.subs=await get('subs',1);
+ D.users=T()?(await get('users')).filter(u=>u.role==='student'&&!u.archived):[me];
+ D.keys=T()?await get('keys'):[];
+ if(!T())D.tasks=D.tasks.filter(t=>!t.to||t.to===me.group||t.to===me.id);
+ // автопроверка тестов (выполняется у преподавателя)
+ if(T())for(const s of D.subs){
+  const k=D.keys.find(k=>k.id===s.taskId),t=D.tasks.find(t=>t.id===s.taskId);
+  if(k&&t&&s.score==null)await grade(s,t,Math.round(100*k.a.filter((a,i)=>a===s.answer[i]).length/k.a.length),'');
+ }
+ render();
+}
+async function grade(s,t,score,comment){
+ await F.updateDoc(F.doc(db,'subs',s.id),{score,comment});
+ const g={uid:s.uid,type:t.kind,title:t.title,score,date:day(new Date())};
+ await F.setDoc(F.doc(db,'grades',s.id),g);
+ s.score=score;s.comment=comment;D.grades=D.grades.filter(x=>x.id!==s.id).concat({id:s.id,...g});
+}
+
+// универсальное окно: поля = [ключ, подпись, тип, значение, варианты]
+function modal(title,fields,save){
+ const d=$('#dlg');
+ d.innerHTML=`<form><h3>${esc(title)}</h3><br>${fields.map(([k,l,type='text',v='',opts])=>`<label>${esc(l)}${opts?`<select name="${k}">${opts.map(([val,txt])=>`<option value="${esc(val)}" ${val===v?'selected':''}>${esc(txt)}</option>`).join('')}</select>`:type==='area'?`<textarea name="${k}">${esc(v)}</textarea>`:`<input name="${k}" type="${type}" value="${esc(v)}" ${type==='number'?'min="0" max="100" required':''}>`}</label>`).join('')}<div class="row"><button class="p">Сохранить</button><button type="button" value="x">Отмена</button></div></form>`;
+ d.querySelector('[value=x]').onclick=()=>d.close();
+ d.querySelector('form').onsubmit=async e=>{e.preventDefault();try{await save(Object.fromEntries(new FormData(e.target)));d.close();await load()}catch(x){fail(x)}};
+ d.showModal();
+}
+
+const avg=a=>a.length?Math.round(a.reduce((s,g)=>s+g.score,0)/a.length):0;
+const of=id=>D.grades.filter(g=>g.uid===id);
+const found=()=>D.users.filter(u=>(u.name+' '+u.group).toLowerCase().includes($('#q').value.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));
+const table=(h,rows)=>rows.length?`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`:'<p class="mut">Пока пусто</p>';
+const btn=(act,text,id='',p='')=>`<button class="${p}" data-act="${act}" data-id="${esc(id)}">${text}</button>`;
+const types={lesson:'Урок',homework:'Домашнее задание',test:'Тест'};
+const pending=()=>D.tasks.filter(t=>t.kind!=='lesson'&&(T()?D.subs.some(s=>s.taskId===t.id&&s.score==null):!D.subs.some(s=>s.taskId===t.id)));
+
+const views={
+ dash(){
+  const next=D.tasks.filter(t=>t.date>=day(new Date())).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,5);
+  const g=[...D.grades].sort((a,b)=>a.date.localeCompare(b.date));
+  const dates=[...new Set(g.map(x=>x.date))].slice(-10);
+  return `<div class="grid">${[[T()?'Студентов':'Оценок',T()?D.users.length:g.length],['Средний балл',avg(g)],[T()?'Ждут проверки':'Не выполнено',pending().length]].map(([l,v])=>`<div class="card">${l}<div class="big">${v}</div></div>`).join('')}</div>
+  <div class="card"><h3>Успеваемость по датам</h3><br><div class="bars">${dates.map(d=>{const v=avg(g.filter(x=>x.date===d));return `<div style="height:${v}%" title="${esc(d)}">${v}</div>`}).join('')}</div></div><br>
+  <div class="grid"><div class="card"><h3>Последние оценки</h3>${table(['Студент','Работа','Балл'],g.slice(-5).reverse().map(x=>[esc(D.users.find(u=>u.id===x.uid)?.name),esc(x.title),x.score]))}</div>
+  <div class="card"><h3>Ближайшее</h3>${table(['Дата','Событие'],next.map(t=>[esc(t.date),esc(t.title)]))}</div></div>`;
+ },
+ students(){
+  return `<div class="card">${table(['Имя','Группа','Телефон','Средний',''],found().map(u=>[`<b>${esc(u.name)}</b><div class="mut">${esc(u.email)}</div>`,esc(u.group),esc(u.phone),avg(of(u.id)),btn('student','Изменить',u.id)+btn('archive','В архив',u.id)]))}</div><p class="mut">Студент появляется здесь после регистрации.</p>`;
+ },
+ journal(){
+  const rank=found().sort((a,b)=>avg(of(b.id))-avg(of(a.id)));
+  const groups=[...new Set(D.users.map(u=>u.group).filter(Boolean))];
+  return `<div class="row">${T()?btn('addGrade','Поставить оценку','','p'):''}${btn('csv','Скачать для Excel')}${btn('print','Печать / PDF')}</div>
+  <div class="card">${table(['Место','Студент','Оценки','Итог'],rank.map((u,i)=>[T()?i+1:'—',esc(u.name),of(u.id).map(g=>`<a class="chip" ${T()?`data-act="editGrade" data-id="${esc(g.id)}"`:''} title="${esc(types[g.type]+': '+g.title+', '+g.date)}">${g.score}</a>`).join(''),`<b>${avg(of(u.id))}</b>`]))}</div>
+  ${T()&&groups.length?`<br><div class="card"><h3>Сравнение групп</h3>${table(['Группа','Средний балл'],groups.map(n=>[esc(n),avg(D.grades.filter(g=>D.users.some(u=>u.id===g.uid&&u.group===n)))]))}</div>`:''}`;
+ },
+ tasks(){
+  return `${T()?`<div class="row">${btn('addTask','Новое задание, тест или урок','','p')}</div>`:''}<div class="grid">${D.tasks.filter(t=>t.kind!=='lesson').map(t=>{
+   const s=D.subs.find(s=>s.taskId===t.id&&s.uid===me.id);
+   return `<div class="card"><span class="chip">${types[t.kind]}</span><h3>${esc(t.title)}</h3><p>${esc(t.desc)}</p><p class="mut">Срок: ${esc(t.date)}</p>${T()?D.subs.filter(x=>x.taskId===t.id).map(x=>`<p>${esc(D.users.find(u=>u.id===x.uid)?.name)}: ${x.score??'на проверке'} ${t.kind==='homework'?btn('check','Проверить',x.id):''}</p>`).join('')+btn('delTask','Удалить',t.id):s?`<b>${s.score??'Отправлено, ждёт проверки'}</b><p>${esc(s.comment)}</p>`:btn('solve','Выполнить',t.id,'p')}</div>`}).join('')||'<p class="mut">Заданий пока нет</p>'}</div>`;
+ },
+ calendar(){
+  const s=new Date();s.setHours(12,0,0,0);
+  if(week)s.setDate(s.getDate()+off*7);else s.setMonth(s.getMonth()+off,1);
+  const title=s.toLocaleDateString('ru',{month:'long',year:'numeric'}),month=s.getMonth();
+  s.setDate(s.getDate()-(s.getDay()+6)%7);
+  const n=week?7:42;
+  return `<div class="row">${btn('prev','Назад')}${btn('next','Вперёд')}${btn('mode',week?'Месяц':'Неделя')}<b>${title}</b></div><div class="cal">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<b>${x}</b>`).join('')}${Array.from({length:n},(_,i)=>{const d=new Date(s);d.setDate(s.getDate()+i);const k=day(d);return `<div class="${k===day(new Date())?'today':''}" style="opacity:${week||d.getMonth()===month?1:.4}">${d.getDate()}${D.tasks.filter(t=>t.date===k).map(t=>`<span class="chip" title="${esc(types[t.kind])}">${esc(t.title)}</span>`).join('')}</div>`}).join('')}</div>`;
+ },
+ settings(){
+  return `<div class="card"><h3>${esc(me.name)}</h3><p class="mut">${esc(me.email)}, ${T()?'преподаватель':'студент'}</p><br><div class="row">${btn('rename','Изменить имя')}${btn('passw','Сменить пароль')}${btn('resetMe','Сбросить пароль по email')}${btn('dark','Светлая / тёмная тема')}${btn('logout','Выйти')}</div></div>`;
+ }
+};
+const menu=[['dash','layout-dashboard','Главная'],['students','users','Студенты'],['journal','book-open','Журнал'],['tasks','clipboard-check','Задания и тесты'],['calendar','calendar','Календарь'],['settings','settings','Настройки']];
+function render(){
+ $('#nav').innerHTML=menu.filter(m=>T()||m[0]!=='students').map(([k,i,l])=>`<a class="${k===tab?'on':''}" data-tab="${k}"><i data-lucide="${i}"></i>${l}</a>`).join('');
+ $('#who').textContent=me.name;$('#view').innerHTML=views[tab]();window.lucide?.createIcons();
+}
+$('#q').oninput=()=>me&&render();
+
+const acts={
+ student(id){const u=D.users.find(u=>u.id===id);modal('Профиль студента',[['name','Имя','text',u.name],['group','Группа','text',u.group],['phone','Телефон','tel',u.phone]],v=>F.updateDoc(F.doc(db,'users',id),v))},
+ async archive(id){if(confirm('Убрать студента в архив?')){await F.updateDoc(F.doc(db,'users',id),{archived:true});await load()}},
+ addGrade(){modal('Новая оценка',[['uid','Студент','text','',D.users.map(u=>[u.id,u.name])],['type','Тип','text','lesson',Object.entries(types)],['title','Тема'],['score','Балл (0–100)','number'],['date','Дата','date',day(new Date())]],v=>F.addDoc(F.collection(db,'grades'),{...v,score:+v.score}))},
+ editGrade(id){const g=D.grades.find(g=>g.id===id);modal('Изменить оценку: '+g.title,[['score','Балл','number',g.score],['del','Действие','text','',[['','Сохранить'],['1','Удалить оценку']]]],v=>v.del?F.deleteDoc(F.doc(db,'grades',id)):F.updateDoc(F.doc(db,'grades',id),{score:+v.score}))},
+ addTask(){modal('Новое событие',[['kind','Тип','text','homework',Object.entries(types)],['title','Название'],['desc','Описание','area'],['date','Дата или срок','date',day(new Date())],['to','Кому','text','',[['','Всем'],...[...new Set(D.users.map(u=>u.group).filter(Boolean))].map(g=>[g,'Группа '+g]),...D.users.map(u=>[u.id,u.name])]],['qs','Для теста: строка = Вопрос | вариант | *верный | вариант','area']],async({qs,...t})=>{
+  let q=[],a=[];
+  if(t.kind==='test'){for(const line of qs.split('\n').filter(x=>x.trim())){const [text,...o]=line.split('|').map(x=>x.trim());const right=o.find(x=>x.startsWith('*'));if(!right)throw new Error('Отметьте * верный ответ: '+text);q.push({text,o:o.map(x=>x.replace(/^\*/,''))});a.push(right.slice(1))}if(!q.length)throw new Error('Добавьте вопросы')}
+  const ref=F.doc(F.collection(db,'tasks')),b=F.writeBatch(db);b.set(ref,{...t,q});if(a.length)b.set(F.doc(db,'keys',ref.id),{a});await b.commit();
+ })},
+ async delTask(id){if(confirm('Удалить задание?')){await F.deleteDoc(F.doc(db,'tasks',id));await load()}},
+ solve(id){const t=D.tasks.find(t=>t.id===id);modal(t.title,t.kind==='test'?t.q.map((q,i)=>['q'+i,q.text,'text','',[['','Выберите ответ'],...q.o.map(o=>[o,o])]]):[['text','Ваш ответ или ссылка на работу','area']],v=>F.setDoc(F.doc(db,'subs',id+'_'+me.id),{uid:me.id,taskId:id,answer:Object.values(v)}))},
+ check(id){const s=D.subs.find(s=>s.id===id),t=D.tasks.find(t=>t.id===s.taskId);modal('Ответ: '+s.answer.join(' '),[['score','Балл (0–100)','number',s.score??''],['comment','Комментарий','area',s.comment]],v=>grade(s,t,+v.score,v.comment))},
+ csv(){const cell=x=>'"'+String(x).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';const rows=[['Студент','Тип','Тема','Дата','Балл'],...D.grades.map(g=>[D.users.find(u=>u.id===g.uid)?.name??'',types[g.type],g.title,g.date,g.score])];const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\n')],{type:'text/csv'}));a.download='acadely.csv';a.click()},
+ print(){window.print()},
+ prev(){off--;render()},next(){off++;render()},mode(){week=!week;off=0;render()},
+ rename(){modal('Изменить имя',[['name','Имя','text',me.name]],async v=>{if(!v.name.trim())throw new Error('Имя пустое');await F.updateDoc(F.doc(db,'users',me.id),v);me.name=v.name})},
+ passw(){modal('Смена пароля',[['old','Текущий пароль','password'],['nw','Новый пароль','password']],async v=>{await A.reauthenticateWithCredential(auth.currentUser,A.EmailAuthProvider.credential(me.email,v.old));await A.updatePassword(auth.currentUser,v.nw);alert('Пароль изменён')})},
+ resetMe(){A.sendPasswordResetEmail(auth,me.email).then(()=>alert('Письмо отправлено')).catch(fail)},
+ dark(){$('#theme').click()},
+ logout(){A.signOut(auth)}
+};
+document.addEventListener('click',async e=>{
+ const t=e.target.closest('[data-tab],[data-act]');if(!t||!me)return;
+ if(t.dataset.tab){tab=t.dataset.tab;render();return}
+ try{await acts[t.dataset.act](t.dataset.id)}catch(x){fail(x)}
+});

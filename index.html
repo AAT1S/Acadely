@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Acadely</title><link rel="icon" href="logo.svg">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/lucide@0.383.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form id="auth" hidden>
+ <img src="logo.svg" alt=""><h1>Acadely</h1>
+ <input id="name" placeholder="Имя и фамилия (для регистрации)">
+ <input id="email" type="email" placeholder="Email" required>
+ <input id="pass" type="password" placeholder="Пароль (от 6 символов)">
+ <button class="p">Войти</button><button type="button" id="reg">Создать аккаунт</button>
+ <a id="reset">Забыли пароль?</a>
+</form>
+<div id="app" hidden>
+ <aside><b><img src="logo.svg" alt="">Acadely</b><nav id="nav"></nav></aside>
+ <main><header><input id="q" placeholder="Поиск по имени или группе"><button id="theme" title="Сменить тему"><i data-lucide="moon"></i></button><span id="who"></span></header><section id="view"></section></main>
+</div>
+<dialog id="dlg"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
