@@ -21,3 +21,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:9px;border-bottom:1px so
 dialog{margin:auto;width:min(460px,92vw);border:0;border-radius:18px;padding:22px;background:var(--card);color:var(--text)}dialog label{display:block;margin-bottom:10px}
 @media(max-width:700px){#app{grid-template-columns:1fr}nav{display:flex;overflow-x:auto}aside b{margin-bottom:8px}}
 @media print{aside,header,button{display:none!important}#app{display:block}}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border:1px solid var(--line);border-radius:18px;background:var(--card)}
+.seg label{position:relative;cursor:pointer}.seg input{position:absolute;opacity:0}.seg span{display:block;padding:9px;border-radius:14px}
+.seg input:checked+span{background:var(--a);color:#fff}.seg input:focus-visible+span{outline:2px solid var(--text)}
+#auth:has([value=teacher]:checked) #code{display:none}
