@@ -3,7 +3,7 @@ import * as A from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js"
 import * as F from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // ВСТАВЬТЕ СВОИ ДАННЫЕ из консоли Firebase
-const app=initializeApp({apiKey:"ВАШ_КЛЮЧ",authDomain:"ВАШ_ПРОЕКТ.firebaseapp.com",projectId:"ВАШ_ПРОЕКТ",appId:"ВАШ_APP_ID"});
+const app=initializeApp({apiKey:"AIzaSyCqoZQwoKFDsGNjFLSTNwlXS0jb3ucPidc",authDomain:"acadely-9d968.firebaseapp.com",projectId:"acadely-9d968",appId:"1:433591625465:web:6b65c6138d9ca1e390e428"});
 const auth=A.getAuth(app),db=F.getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
