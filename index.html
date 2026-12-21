@@ -10,9 +10,11 @@
 <body>
 <form id="auth" hidden>
  <img src="logo.svg" alt=""><h1>Acadely</h1>
+ <select id="role"><option value="student">Я ученик</option><option value="teacher">Я учитель</option></select>
  <input id="name" placeholder="Имя и фамилия (для регистрации)">
  <input id="email" type="email" placeholder="Email" required>
  <input id="pass" type="password" placeholder="Пароль (от 6 символов)">
+ <input id="code" placeholder="Код приглашения (только при регистрации)">
  <button class="p">Войти</button><button type="button" id="reg">Создать аккаунт</button>
  <a id="reset">Забыли пароль?</a>
 </form>
