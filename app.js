@@ -23,6 +23,8 @@ const setTheme=d=>{document.documentElement.classList.toggle('dark',d);try{local
 try{setTheme(!!localStorage.dark)}catch{}
 $('#theme').onclick=()=>setTheme(!document.documentElement.classList.contains('dark'));
 
+const sync=()=>$('#code').hidden=$('#role').value!=='student';
+$('#role').onchange=sync;sync();
 $('#auth').onsubmit=e=>{e.preventDefault();form=true;regName='';A.signInWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
 $('#reg').onclick=()=>{regName=$('#name').value.trim();if(!regName)return alert('Введите имя');form=true;A.createUserWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
 $('#reset').onclick=()=>A.sendPasswordResetEmail(auth,$('#email').value).then(()=>alert('Если аккаунт существует, письмо для сброса отправлено')).catch(fail);
@@ -34,6 +36,7 @@ A.onAuthStateChanged(auth,async u=>{
  try{
   let p=await F.getDoc(ref);has=p.exists();
   if(!has){
+   if($('#role').value==='teacher')throw new Error('Новый учитель сначала регистрируется как ученик, затем ему меняют роль в админ-панели');
    const code=$('#code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
    const inv=code?await F.getDoc(F.doc(db,'invites',code)):null;
    if(!inv?.exists())throw new Error('Введите верный код приглашения');
@@ -46,7 +49,7 @@ A.onAuthStateChanged(auth,async u=>{
   me={id:u.uid,...p.data()};
   if(me.archived)throw new Error('Аккаунт заблокирован');
   if(form&&me.role!==$('#role').value)throw new Error('Выбрана не та роль');
-  $('#auth').reset();form=false;tab='dash';await load();
+  $('#auth').reset();sync();form=false;tab='dash';await load();
  }catch(e){
   fail(e);
   // не оставляем пустой аккаунт после неудачной регистрации
@@ -129,7 +132,7 @@ const views={
   return `<div class="row">${btn('prev','Назад')}${btn('next','Вперёд')}${btn('mode',week?'Месяц':'Неделя')}<b>${title}</b></div><div class="cal">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<b>${x}</b>`).join('')}${Array.from({length:n},(_,i)=>{const d=new Date(s);d.setDate(s.getDate()+i);const k=day(d);return `<div class="${k===day(new Date())?'today':''}" style="opacity:${week||d.getMonth()===month?1:.4}">${d.getDate()}${D.tasks.filter(t=>t.date===k).map(t=>`<span class="chip" title="${esc(types[t.kind])}">${esc(t.title)}</span>`).join('')}</div>`}).join('')}</div>`;
  },
  admin(){
-  return `<div class="row">${btn('codeStudent','Код для группы учеников','','p')}${btn('codeTeacher','Код для учителя')}</div>
+  return `<div class="row">${btn('codeStudent','Код для группы учеников','','p')}</div>
   <div class="card"><h3>Коды приглашения</h3>${table(['Код','Для кого','Группа',''],D.invites.map(i=>[`<b>${esc(i.id)}</b>`,i.role==='teacher'?'Учитель (одноразовый)':'Ученики',esc(i.group),btn('delCode','Удалить',i.id)]))}</div><br>
   <div class="card"><h3>Все аккаунты</h3>${table(['Имя','Роль','Статус',''],D.all.map(u=>[`${esc(u.name)}<div class="mut">${esc(u.email)}</div>`,u.role==='teacher'?'Учитель':'Ученик',u.archived?'Заблокирован':'Активен',u.id===me.id?'Это вы':btn('role','Сменить роль',u.id)+btn('block',u.archived?'Разблокировать':'Заблокировать',u.id)]))}</div>`;
  },
@@ -147,7 +150,6 @@ $('#q').oninput=()=>me&&render();
 const newCode=(role,group)=>{const c=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');return F.setDoc(F.doc(db,'invites',c),{role,group})};
 const acts={
  codeStudent(){modal('Код для учеников',[['group','Группа']],v=>newCode('student',v.group.trim()))},
- async codeTeacher(){if(confirm('Учитель получит полный доступ. Создать код?')){await newCode('teacher','');await load()}},
  async delCode(id){await F.deleteDoc(F.doc(db,'invites',id));await load()},
  async role(id){const u=D.all.find(u=>u.id===id),r=u.role==='teacher'?'student':'teacher';if(confirm('Изменить роль: '+u.name+'?')){await F.updateDoc(F.doc(db,'users',id),{role:r});await load()}},
  async block(id){const u=D.all.find(u=>u.id===id);await F.updateDoc(F.doc(db,'users',id),{archived:!u.archived});await load()},
