@@ -15,7 +15,7 @@ const auth=A.getAuth(app),db=F.getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const day=d=>d.toLocaleDateString('sv');
-let me,D={},tab='dash',off=0,week=false,regName='';
+let me,D={},tab='dash',off=0,week=false,regName='',form=false;
 const T=()=>me.role==='teacher';
 const fail=e=>alert('Ошибка: '+(e.code||e.message));
 
@@ -23,18 +23,35 @@ const setTheme=d=>{document.documentElement.classList.toggle('dark',d);try{local
 try{setTheme(!!localStorage.dark)}catch{}
 $('#theme').onclick=()=>setTheme(!document.documentElement.classList.contains('dark'));
 
-$('#auth').onsubmit=e=>{e.preventDefault();A.signInWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
-$('#reg').onclick=()=>{regName=$('#name').value.trim();if(!regName)return alert('Введите имя');A.createUserWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
+$('#auth').onsubmit=e=>{e.preventDefault();form=true;regName='';A.signInWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
+$('#reg').onclick=()=>{regName=$('#name').value.trim();if(!regName)return alert('Введите имя');form=true;A.createUserWithEmailAndPassword(auth,$('#email').value,$('#pass').value).catch(fail)};
 $('#reset').onclick=()=>A.sendPasswordResetEmail(auth,$('#email').value).then(()=>alert('Если аккаунт существует, письмо для сброса отправлено')).catch(fail);
 
 A.onAuthStateChanged(auth,async u=>{
  $('#auth').hidden=!!u;$('#app').hidden=!u;
  if(!u){me=null;$('#view').innerHTML='';return}
+ const ref=F.doc(db,'users',u.uid);let has=false;
  try{
-  const ref=F.doc(db,'users',u.uid);let s=await F.getDoc(ref);
-  if(!s.exists()){await F.setDoc(ref,{name:regName||u.email,email:u.email,role:'student',group:''});s=await F.getDoc(ref)}
-  me={id:u.uid,...s.data()};tab='dash';await load();
- }catch(e){fail(e)}
+  let p=await F.getDoc(ref);has=p.exists();
+  if(!has){
+   const code=$('#code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+   const inv=code?await F.getDoc(F.doc(db,'invites',code)):null;
+   if(!inv?.exists())throw new Error('Введите верный код приглашения');
+   const {role,group}=inv.data();
+   if(role!==$('#role').value)throw new Error('Этот код для другой роли');
+   const w=F.writeBatch(db);w.set(ref,{name:regName||u.email,email:u.email,role,group,code});
+   if(role==='teacher')w.delete(inv.ref);
+   await w.commit();p=await F.getDoc(ref);has=true;
+  }
+  me={id:u.uid,...p.data()};
+  if(me.archived)throw new Error('Аккаунт заблокирован');
+  if(form&&me.role!==$('#role').value)throw new Error('Выбрана не та роль');
+  $('#auth').reset();form=false;tab='dash';await load();
+ }catch(e){
+  fail(e);
+  // не оставляем пустой аккаунт после неудачной регистрации
+  if(!has&&regName)await u.delete().catch(()=>A.signOut(auth));else await A.signOut(auth);
+ }
 });
 
 async function get(c,mine){
@@ -43,7 +60,8 @@ async function get(c,mine){
 }
 async function load(){
  D.grades=await get('grades',1);D.tasks=await get('tasks');D.subs=await get('subs',1);
- D.users=T()?(await get('users')).filter(u=>u.role==='student'&&!u.archived):[me];
+ D.all=T()?await get('users'):[me];D.invites=T()?await get('invites'):[];
+ D.users=T()?D.all.filter(u=>u.role==='student'&&!u.archived):[me];
  D.keys=T()?await get('keys'):[];
  if(!T())D.tasks=D.tasks.filter(t=>!t.to||t.to===me.group||t.to===me.id);
  // автопроверка тестов (выполняется у преподавателя)
@@ -88,7 +106,7 @@ const views={
   <div class="card"><h3>Ближайшее</h3>${table(['Дата','Событие'],next.map(t=>[esc(t.date),esc(t.title)]))}</div></div>`;
  },
  students(){
-  return `<div class="card">${table(['Имя','Группа','Телефон','Средний',''],found().map(u=>[`<b>${esc(u.name)}</b><div class="mut">${esc(u.email)}</div>`,esc(u.group),esc(u.phone),avg(of(u.id)),btn('student','Изменить',u.id)+btn('archive','В архив',u.id)]))}</div><p class="mut">Студент появляется здесь после регистрации.</p>`;
+  return `<div class="card">${table(['Имя','Группа','Телефон','Средний',''],found().map(u=>[`<b>${esc(u.name)}</b><div class="mut">${esc(u.email)}</div>`,esc(u.group),esc(u.phone),avg(of(u.id)),btn('student','Изменить',u.id)+btn('archive','Заблокировать',u.id)]))}</div><p class="mut">Ученик регистрируется по коду из админ-панели.</p>`;
  },
  journal(){
   const rank=found().sort((a,b)=>avg(of(b.id))-avg(of(a.id)));
@@ -110,20 +128,31 @@ const views={
   const n=week?7:42;
   return `<div class="row">${btn('prev','Назад')}${btn('next','Вперёд')}${btn('mode',week?'Месяц':'Неделя')}<b>${title}</b></div><div class="cal">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<b>${x}</b>`).join('')}${Array.from({length:n},(_,i)=>{const d=new Date(s);d.setDate(s.getDate()+i);const k=day(d);return `<div class="${k===day(new Date())?'today':''}" style="opacity:${week||d.getMonth()===month?1:.4}">${d.getDate()}${D.tasks.filter(t=>t.date===k).map(t=>`<span class="chip" title="${esc(types[t.kind])}">${esc(t.title)}</span>`).join('')}</div>`}).join('')}</div>`;
  },
+ admin(){
+  return `<div class="row">${btn('codeStudent','Код для группы учеников','','p')}${btn('codeTeacher','Код для учителя')}</div>
+  <div class="card"><h3>Коды приглашения</h3>${table(['Код','Для кого','Группа',''],D.invites.map(i=>[`<b>${esc(i.id)}</b>`,i.role==='teacher'?'Учитель (одноразовый)':'Ученики',esc(i.group),btn('delCode','Удалить',i.id)]))}</div><br>
+  <div class="card"><h3>Все аккаунты</h3>${table(['Имя','Роль','Статус',''],D.all.map(u=>[`${esc(u.name)}<div class="mut">${esc(u.email)}</div>`,u.role==='teacher'?'Учитель':'Ученик',u.archived?'Заблокирован':'Активен',u.id===me.id?'Это вы':btn('role','Сменить роль',u.id)+btn('block',u.archived?'Разблокировать':'Заблокировать',u.id)]))}</div>`;
+ },
  settings(){
   return `<div class="card"><h3>${esc(me.name)}</h3><p class="mut">${esc(me.email)}, ${T()?'преподаватель':'студент'}</p><br><div class="row">${btn('rename','Изменить имя')}${btn('passw','Сменить пароль')}${btn('resetMe','Сбросить пароль по email')}${btn('dark','Светлая / тёмная тема')}${btn('logout','Выйти')}</div></div>`;
  }
 };
-const menu=[['dash','layout-dashboard','Главная'],['students','users','Студенты'],['journal','book-open','Журнал'],['tasks','clipboard-check','Задания и тесты'],['calendar','calendar','Календарь'],['settings','settings','Настройки']];
+const menu=[['dash','layout-dashboard','Главная'],['students','users','Студенты'],['journal','book-open','Журнал'],['tasks','clipboard-check','Задания и тесты'],['calendar','calendar','Календарь'],['admin','shield','Админ-панель'],['settings','settings','Настройки']];
 function render(){
- $('#nav').innerHTML=menu.filter(m=>T()||m[0]!=='students').map(([k,i,l])=>`<a class="${k===tab?'on':''}" data-tab="${k}"><i data-lucide="${i}"></i>${l}</a>`).join('');
+ $('#nav').innerHTML=menu.filter(m=>T()||!['students','admin'].includes(m[0])).map(([k,i,l])=>`<a class="${k===tab?'on':''}" data-tab="${k}"><i data-lucide="${i}"></i>${l}</a>`).join('');
  $('#who').textContent=me.name;$('#view').innerHTML=views[tab]();window.lucide?.createIcons();
 }
 $('#q').oninput=()=>me&&render();
 
+const newCode=(role,group)=>{const c=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');return F.setDoc(F.doc(db,'invites',c),{role,group})};
 const acts={
+ codeStudent(){modal('Код для учеников',[['group','Группа']],v=>newCode('student',v.group.trim()))},
+ async codeTeacher(){if(confirm('Учитель получит полный доступ. Создать код?')){await newCode('teacher','');await load()}},
+ async delCode(id){await F.deleteDoc(F.doc(db,'invites',id));await load()},
+ async role(id){const u=D.all.find(u=>u.id===id),r=u.role==='teacher'?'student':'teacher';if(confirm('Изменить роль: '+u.name+'?')){await F.updateDoc(F.doc(db,'users',id),{role:r});await load()}},
+ async block(id){const u=D.all.find(u=>u.id===id);await F.updateDoc(F.doc(db,'users',id),{archived:!u.archived});await load()},
  student(id){const u=D.users.find(u=>u.id===id);modal('Профиль студента',[['name','Имя','text',u.name],['group','Группа','text',u.group],['phone','Телефон','tel',u.phone]],v=>F.updateDoc(F.doc(db,'users',id),v))},
- async archive(id){if(confirm('Убрать студента в архив?')){await F.updateDoc(F.doc(db,'users',id),{archived:true});await load()}},
+ async archive(id){if(confirm('Заблокировать ученика?')){await F.updateDoc(F.doc(db,'users',id),{archived:true});await load()}},
  addGrade(){modal('Новая оценка',[['uid','Студент','text','',D.users.map(u=>[u.id,u.name])],['type','Тип','text','lesson',Object.entries(types)],['title','Тема'],['score','Балл (0–100)','number'],['date','Дата','date',day(new Date())]],v=>F.addDoc(F.collection(db,'grades'),{...v,score:+v.score}))},
  editGrade(id){const g=D.grades.find(g=>g.id===id);modal('Изменить оценку: '+g.title,[['score','Балл','number',g.score],['del','Действие','text','',[['','Сохранить'],['1','Удалить оценку']]]],v=>v.del?F.deleteDoc(F.doc(db,'grades',id)):F.updateDoc(F.doc(db,'grades',id),{score:+v.score}))},
  addTask(){modal('Новое событие',[['kind','Тип','text','homework',Object.entries(types)],['title','Название'],['desc','Описание','area'],['date','Дата или срок','date',day(new Date())],['to','Кому','text','',[['','Всем'],...[...new Set(D.users.map(u=>u.group).filter(Boolean))].map(g=>[g,'Группа '+g]),...D.users.map(u=>[u.id,u.name])]],['qs','Для теста: строка = Вопрос | вариант | *верный | вариант','area']],async({qs,...t})=>{
