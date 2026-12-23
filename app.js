@@ -123,9 +123,9 @@ const views={
   ${T()&&groups.length?`<br><div class="card"><h3>Сравнение групп</h3>${table(['Группа','Средний балл'],groups.map(n=>[esc(n),avg(D.grades.filter(g=>D.users.some(u=>u.id===g.uid&&u.group===n)))]))}</div>`:''}`;
  },
  tasks(){
-  return `${T()?`<div class="row">${btn('addTask','Новое задание, тест или урок','','p')}</div>`:''}<div class="grid">${D.tasks.filter(t=>t.kind!=='lesson').map(t=>{
+  return `${T()?`<div class="row">${btn('addTest','Создать тест','','p')}${btn('addTask','Задание или урок')}</div>`:''}<div class="grid">${D.tasks.filter(t=>t.kind!=='lesson').map(t=>{
    const s=D.subs.find(s=>s.taskId===t.id&&s.uid===me.id);
-   return `<div class="card"><span class="chip">${types[t.kind]}</span><h3>${esc(t.title)}</h3><p>${esc(t.desc)}</p><p class="mut">Срок: ${esc(t.date)}</p>${T()?D.subs.filter(x=>x.taskId===t.id).map(x=>`<p>${esc(D.users.find(u=>u.id===x.uid)?.name)}: ${x.score??'на проверке'} ${t.kind==='homework'?btn('check','Проверить',x.id):''}</p>`).join('')+btn('delTask','Удалить',t.id):s?`<b>${s.score??'Отправлено, ждёт проверки'}</b><p>${esc(s.comment)}</p>`:btn('solve','Выполнить',t.id,'p')}</div>`}).join('')||'<p class="mut">Заданий пока нет</p>'}</div>`;
+   return `<div class="card"><span class="chip">${types[t.kind]}</span><h3>${esc(t.title)}</h3><p>${esc(t.desc)}</p><p class="mut">Срок: ${esc(t.date)}</p>${T()?D.subs.filter(x=>x.taskId===t.id).map(x=>`<p>${esc(D.users.find(u=>u.id===x.uid)?.name)}: ${x.score??'на проверке'} ${t.kind==='homework'?btn('check','Проверить',x.id):''}</p>`).join('')+(t.kind==='test'?btn('testEdit','Изменить',t.id)+btn('results','Результаты',t.id):'')+btn('delTask','Удалить',t.id):s?`<b>${s.score??'Отправлено, ждёт проверки'}</b><p>${esc(s.comment)}</p>`:btn('solve','Выполнить',t.id,'p')}</div>`}).join('')||'<p class="mut">Заданий пока нет</p>'}</div>`;
  },
  calendar(){
   const s=new Date();s.setHours(12,0,0,0);
@@ -159,8 +159,65 @@ function render(){
 $('#q').oninput=()=>me&&render();
 
 const newCode=(role,group)=>{const c=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');return F.setDoc(F.doc(db,'invites',c),{role,group})};
+
+function builder(t){
+ const d=$('#dlg'),key=t&&D.keys.find(k=>k.id===t.id);
+ let qs=t?t.q.map((q,i)=>({text:q.text,o:[...q.o],c:Math.max(0,q.o.indexOf(key?.a[i]))})):[{text:'',o:['',''],c:0}];
+ const m={title:t?.title||'',date:t?.date||day(new Date()),time:t?.time||'',to:t?.to||'',desc:t?.desc||''};
+ const draw=()=>{
+  d.innerHTML=`<form><h3>${t?'Изменить тест':'Новый тест'}</h3><br>
+  <label>Название<input data-m="title" value="${esc(m.title)}"></label>
+  <div class="row"><label style="flex:1">Дата<input type="date" data-m="date" value="${m.date}"></label><label style="flex:1">Время<input type="time" data-m="time" value="${m.time}"></label></div>
+  <label>Кому<select data-m="to">${groupsTo().map(([v,x])=>`<option value="${esc(v)}" ${v===m.to?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
+  <label>Описание<textarea data-m="desc">${esc(m.desc)}</textarea></label>
+  ${qs.map((q,i)=>`<div class="card q"><div class="row"><b>Вопрос ${i+1}</b><button type="button" data-q="del" data-i="${i}">Удалить вопрос</button></div>
+   <input data-f="text" data-i="${i}" placeholder="Текст вопроса" value="${esc(q.text)}">
+   ${q.o.map((o,k)=>`<div class="opt"><input type="radio" name="c${i}" data-i="${i}" data-k="${k}" ${q.c===k?'checked':''} title="Верный ответ"><input data-f="opt" data-i="${i}" data-k="${k}" placeholder="Вариант ${k+1}" value="${esc(o)}"><button type="button" data-q="delo" data-i="${i}" data-k="${k}">×</button></div>`).join('')}
+   <p class="mut">Отметьте кружком верный ответ</p>${q.o.length<6?`<button type="button" data-q="addo" data-i="${i}">+ Вариант</button>`:''}</div>`).join('')}
+  <div class="row"><button type="button" data-q="add">+ Вопрос</button></div>
+  <div class="row"><button class="p">Сохранить тест</button><button type="button" data-q="close">Отмена</button></div></form>`;
+  d.querySelector('form').onsubmit=save;
+ };
+ const save=async e=>{
+  e.preventDefault();
+  try{
+   if(!m.title.trim())throw new Error('Введите название теста');
+   qs.forEach((q,i)=>{const o=q.o.map(x=>x.trim());if(!q.text.trim())throw new Error('Вопрос '+(i+1)+': введите текст');if(o.some(x=>!x)||new Set(o).size<o.length)throw new Error('Вопрос '+(i+1)+': варианты должны быть заполнены и не повторяться')});
+   const ref=t?F.doc(db,'tasks',t.id):F.doc(F.collection(db,'tasks')),w=F.writeBatch(db);
+   w.set(ref,{kind:'test',...m,q:qs.map(q=>({text:q.text.trim(),o:q.o.map(x=>x.trim())}))});
+   w.set(F.doc(db,'keys',ref.id),{a:qs.map(q=>q.o[q.c].trim())});
+   await w.commit();d.close();await load();
+  }catch(x){fail(x)}
+ };
+ d.oninput=e=>{const g=e.target.dataset;if(g.m)m[g.m]=e.target.value;else if(g.f==='text')qs[g.i].text=e.target.value;else if(g.f==='opt')qs[g.i].o[g.k]=e.target.value;else if(g.k!==undefined&&e.target.type==='radio')qs[g.i].c=+g.k};
+ d.onchange=d.oninput;
+ d.onclick=e=>{
+  const b=e.target.closest('[data-q]');if(!b)return;const {q,i,k}=b.dataset;
+  if(q==='close')return d.close();
+  if(q==='add')qs.push({text:'',o:['',''],c:0});
+  if(q==='del'&&qs.length>1)qs.splice(i,1);
+  if(q==='addo')qs[i].o.push('');
+  if(q==='delo'&&qs[i].o.length>2){qs[i].o.splice(k,1);if(qs[i].c>=qs[i].o.length||qs[i].c>+k)qs[i].c=Math.max(0,qs[i].c-(qs[i].c>=+k?1:0))}
+  draw();
+ };
+ d.className='wide';d.onclose=()=>{d.className='';d.oninput=d.onclick=d.onchange=null};
+ draw();d.showModal();
+}
+function take(t){
+ const d=$('#dlg');
+ d.innerHTML=`<form><h3>${esc(t.title)}</h3><p class="mut">${esc(t.desc)}</p>${t.q.map((q,i)=>`<div class="card q"><b>${i+1}. ${esc(q.text)}</b>${q.o.map(o=>`<label class="pick"><input type="radio" name="q${i}" value="${esc(o)}" required>${esc(o)}</label>`).join('')}</div>`).join('')}<div class="row"><button class="p">Отправить ответы</button><button type="button" value="x">Отмена</button></div></form>`;
+ d.querySelector('[value=x]').onclick=()=>d.close();
+ d.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await F.setDoc(F.doc(db,'subs',t.id+'_'+me.id),{uid:me.id,taskId:t.id,answer:t.q.map((_,i)=>f.get('q'+i))});d.close();await load();alert('Ответы отправлены. Результат появится после проверки.')}catch(x){fail(x)}};
+ d.showModal();
+}
 const groupsTo=()=>[['','Всем'],...[...new Set(D.users.map(u=>u.group).filter(Boolean))].map(g=>[g,'Группа '+g]),...D.users.map(u=>[u.id,u.name])];
 const acts={
+ addTest(){builder()},testEdit(id){builder(D.tasks.find(t=>t.id===id))},
+ results(id){
+  const t=D.tasks.find(x=>x.id===id),k=D.keys.find(x=>x.id===id),ss=D.subs.filter(s=>s.taskId===id),d=$('#dlg');
+  d.innerHTML=`<h3>${esc(t.title)}</h3><p class="mut">Прошли: ${ss.length} из ${D.users.length}. Средний балл: ${avg(ss.filter(s=>s.score!=null).map(s=>({score:s.score})))}</p>${table(['Студент','Результат'],D.users.map(u=>{const s=ss.find(s=>s.uid===u.id);return [esc(u.name),s?(s.score??'проверяется'):'не проходил']}))}<br><h4>Процент верных ответов по вопросам</h4>${table(['Вопрос','Верно'],t.q.map((q,i)=>[esc(q.text),ss.length?Math.round(100*ss.filter(s=>s.answer[i]===k?.a[i]).length/ss.length)+'%':'—']))}<br><form method="dialog"><button class="p">Закрыть</button></form>`;
+  d.showModal();
+ },
  dayAdd(date){modal('Новый урок',[['title','Тема урока'],['date','Дата','date',date||day(new Date())],['time','Время начала','time'],['to','Кому','text','',groupsTo()],['desc','Заметка','area']],v=>{if(!v.title.trim())throw new Error('Введите тему');return F.addDoc(F.collection(db,'tasks'),{...v,kind:'lesson',q:[]})})},
  event(id){
   const t=D.tasks.find(t=>t.id===id);
@@ -175,13 +232,13 @@ const acts={
  async archive(id){if(confirm('Заблокировать ученика?')){await F.updateDoc(F.doc(db,'users',id),{archived:true});await load()}},
  addGrade(){modal('Новая оценка',[['uid','Студент','text','',D.users.map(u=>[u.id,u.name])],['type','Тип','text','lesson',Object.entries(types)],['title','Тема'],['score','Балл (0–100)','number'],['date','Дата','date',day(new Date())]],v=>F.addDoc(F.collection(db,'grades'),{...v,score:+v.score}))},
  editGrade(id){const g=D.grades.find(g=>g.id===id);modal('Изменить оценку: '+g.title,[['score','Балл','number',g.score],['del','Действие','text','',[['','Сохранить'],['1','Удалить оценку']]]],v=>v.del?F.deleteDoc(F.doc(db,'grades',id)):F.updateDoc(F.doc(db,'grades',id),{score:+v.score}))},
- addTask(){modal('Новое событие',[['kind','Тип','text','homework',Object.entries(types)],['title','Название'],['desc','Описание','area'],['date','Дата или срок','date',day(new Date())],['to','Кому','text','',[['','Всем'],...[...new Set(D.users.map(u=>u.group).filter(Boolean))].map(g=>[g,'Группа '+g]),...D.users.map(u=>[u.id,u.name])]],['qs','Для теста: строка = Вопрос | вариант | *верный | вариант','area']],async({qs,...t})=>{
+ addTask(){modal('Новое событие',[['kind','Тип','text','homework',Object.entries(types).filter(([k])=>k!=='test')],['title','Название'],['desc','Описание','area'],['date','Дата или срок','date',day(new Date())],['to','Кому','text','',[['','Всем'],...[...new Set(D.users.map(u=>u.group).filter(Boolean))].map(g=>[g,'Группа '+g]),...D.users.map(u=>[u.id,u.name])]]],async({qs,...t})=>{
   let q=[],a=[];
   if(t.kind==='test'){for(const line of qs.split('\n').filter(x=>x.trim())){const [text,...o]=line.split('|').map(x=>x.trim());const right=o.find(x=>x.startsWith('*'));if(!right)throw new Error('Отметьте * верный ответ: '+text);q.push({text,o:o.map(x=>x.replace(/^\*/,''))});a.push(right.slice(1))}if(!q.length)throw new Error('Добавьте вопросы')}
   const ref=F.doc(F.collection(db,'tasks')),b=F.writeBatch(db);b.set(ref,{...t,q});if(a.length)b.set(F.doc(db,'keys',ref.id),{a});await b.commit();
  })},
  async delTask(id){if(confirm('Удалить задание?')){await F.deleteDoc(F.doc(db,'tasks',id));await load()}},
- solve(id){const t=D.tasks.find(t=>t.id===id);modal(t.title,t.kind==='test'?t.q.map((q,i)=>['q'+i,q.text,'text','',[['','Выберите ответ'],...q.o.map(o=>[o,o])]]):[['text','Ваш ответ или ссылка на работу','area']],v=>F.setDoc(F.doc(db,'subs',id+'_'+me.id),{uid:me.id,taskId:id,answer:Object.values(v)}))},
+ solve(id){const t=D.tasks.find(t=>t.id===id);if(t.kind==='test')return take(t);modal(t.title,t.kind==='test'?t.q.map((q,i)=>['q'+i,q.text,'text','',[['','Выберите ответ'],...q.o.map(o=>[o,o])]]):[['text','Ваш ответ или ссылка на работу','area']],v=>F.setDoc(F.doc(db,'subs',id+'_'+me.id),{uid:me.id,taskId:id,answer:Object.values(v)}))},
  check(id){const s=D.subs.find(s=>s.id===id),t=D.tasks.find(t=>t.id===s.taskId);modal('Ответ: '+s.answer.join(' '),[['score','Балл (0–100)','number',s.score??''],['comment','Комментарий','area',s.comment]],v=>grade(s,t,+v.score,v.comment))},
  csv(){const cell=x=>'"'+String(x).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';const rows=[['Студент','Тип','Тема','Дата','Балл'],...D.grades.map(g=>[D.users.find(u=>u.id===g.uid)?.name??'',types[g.type],g.title,g.date,g.score])];const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\n')],{type:'text/csv'}));a.download='acadely.csv';a.click()},
  print(){window.print()},
