@@ -133,7 +133,7 @@ const views={
   const title=s.toLocaleDateString('ru',{month:'long',year:'numeric'}),month=s.getMonth();
   s.setDate(s.getDate()-(s.getDay()+6)%7);
   const n=week?7:42;
-  return `<div class="row">${btn('prev','Назад')}${btn('next','Вперёд')}${btn('mode',week?'Месяц':'Неделя')}<b>${title}</b></div><div class="cal">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<b>${x}</b>`).join('')}${Array.from({length:n},(_,i)=>{const d=new Date(s);d.setDate(s.getDate()+i);const k=day(d);return `<div class="${k===day(new Date())?'today':''}" style="opacity:${week||d.getMonth()===month?1:.4}">${d.getDate()}${D.tasks.filter(t=>t.date===k).map(t=>`<span class="chip" title="${esc(types[t.kind])}">${esc(t.title)}</span>`).join('')}</div>`}).join('')}</div>`;
+  return `<div class="row">${btn('prev','Назад')}${btn('next','Вперёд')}${btn('mode',week?'Месяц':'Неделя')}${T()?btn('dayAdd','Добавить урок',day(new Date()),'p'):''}<b>${title}</b></div><div class="cal">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<b>${x}</b>`).join('')}${Array.from({length:n},(_,i)=>{const d=new Date(s);d.setDate(s.getDate()+i);const k=day(d);return `<div ${T()?`data-act="dayAdd" data-id="${k}"`:''} class="${k===day(new Date())?'today':''}" style="opacity:${week||d.getMonth()===month?1:.4}">${d.getDate()}${D.tasks.filter(t=>t.date===k).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).map(t=>`<span class="chip k-${t.kind}" data-act="event" data-id="${esc(t.id)}" title="${esc(types[t.kind])}">${esc((t.time?t.time+' ':'')+t.title)}</span>`).join('')}</div>`}).join('')}</div><p class="mut"><span class="chip k-lesson">Урок</span><span class="chip k-homework">Домашнее задание</span><span class="chip k-test">Тест</span> ${T()?'Нажмите на день, чтобы добавить урок, или на событие, чтобы изменить его.':''}</p>`;
  },
  admin(){
   return `<div class="row">${btn('codeStudent','Код для группы учеников','','p')}</div>
@@ -141,7 +141,14 @@ const views={
   <div class="card"><h3>Все аккаунты</h3>${table(['Имя','Роль','Статус',''],D.all.map(u=>[`${esc(u.name)}<div class="mut">${esc(u.email)}</div>`,u.role==='teacher'?'Учитель':'Ученик',u.archived?'Заблокирован':'Активен',u.id===me.id?'Это вы':btn('role','Сменить роль',u.id)+btn('block',u.archived?'Разблокировать':'Заблокировать',u.id)]))}</div>`;
  },
  settings(){
-  return `<div class="card"><h3>${esc(me.name)}</h3><p class="mut">${esc(me.email)}, ${T()?'преподаватель':'студент'}</p><br><div class="row">${btn('rename','Изменить имя')}${btn('passw','Сменить пароль')}${btn('resetMe','Сбросить пароль по email')}${btn('dark','Светлая / тёмная тема')}${btn('logout','Выйти')}</div></div>`;
+  const dark=document.documentElement.classList.contains('dark');
+  const item=(icon,title,text,control)=>`<div class="item"><i data-lucide="${icon}"></i><div><b>${title}</b><div class="mut">${text}</div></div>${control}</div>`;
+  return `<div class="set"><h2>Настройки</h2>
+  <div class="card me"><span class="ava">${esc(me.name.trim()[0]?.toUpperCase())}</span><div><h3>${esc(me.name)}</h3><div class="mut">${esc(me.email)}</div><span class="chip">${T()?'Преподаватель':'Ученик'}</span>${me.group?`<span class="chip">${esc(me.group)}</span>`:''}</div></div>
+  <div class="card"><h3>Профиль</h3>${item('user','Имя','Так вас видят в журнале',btn('rename','Изменить'))}</div>
+  <div class="card"><h3>Безопасность</h3>${item('lock','Пароль','Нужен текущий пароль',btn('passw','Сменить'))}${item('mail','Забыли пароль?','Пришлём письмо для сброса',btn('resetMe','Отправить'))}</div>
+  <div class="card"><h3>Оформление</h3>${item('moon','Тема','Сохраняется в этом браузере',`<div class="row">${btn('light','Дневная','',dark?'':'p')}${btn('night','Ночная','',dark?'p':'')}</div>`)}</div>
+  <div class="card"><h3>Сеанс</h3>${item('log-out','Выход из аккаунта','На этом устройстве',btn('logout','Выйти','','danger'))}</div></div>`;
  }
 };
 const menu=[['dash','layout-dashboard','Главная'],['students','users','Студенты'],['journal','book-open','Журнал'],['tasks','clipboard-check','Задания и тесты'],['calendar','calendar','Календарь'],['admin','shield','Админ-панель'],['settings','settings','Настройки']];
@@ -152,7 +159,14 @@ function render(){
 $('#q').oninput=()=>me&&render();
 
 const newCode=(role,group)=>{const c=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');return F.setDoc(F.doc(db,'invites',c),{role,group})};
+const groupsTo=()=>[['','Всем'],...[...new Set(D.users.map(u=>u.group).filter(Boolean))].map(g=>[g,'Группа '+g]),...D.users.map(u=>[u.id,u.name])];
 const acts={
+ dayAdd(date){modal('Новый урок',[['title','Тема урока'],['date','Дата','date',date||day(new Date())],['time','Время начала','time'],['to','Кому','text','',groupsTo()],['desc','Заметка','area']],v=>{if(!v.title.trim())throw new Error('Введите тему');return F.addDoc(F.collection(db,'tasks'),{...v,kind:'lesson',q:[]})})},
+ event(id){
+  const t=D.tasks.find(t=>t.id===id);
+  if(!T())return alert(types[t.kind]+': '+t.title+'\n'+t.date+(t.time?' '+t.time:'')+(t.desc?'\n\n'+t.desc:''));
+  modal(types[t.kind]+': '+t.title,[['title','Название','text',t.title],['date','Дата','date',t.date],['time','Время','time',t.time||''],['desc','Описание','area',t.desc||''],['del','Действие','text','',[['','Сохранить изменения'],['1','Удалить']]]],v=>{const {del,...d}=v;return del?F.deleteDoc(F.doc(db,'tasks',id)):F.updateDoc(F.doc(db,'tasks',id),d)});
+ },
  codeStudent(){modal('Код для учеников',[['group','Группа']],v=>newCode('student',v.group.trim()))},
  async delCode(id){await F.deleteDoc(F.doc(db,'invites',id));await load()},
  async role(id){const u=D.all.find(u=>u.id===id),r=u.role==='teacher'?'student':'teacher';if(confirm('Изменить роль: '+u.name+'?')){await F.updateDoc(F.doc(db,'users',id),{role:r});await load()}},
@@ -175,7 +189,7 @@ const acts={
  rename(){modal('Изменить имя',[['name','Имя','text',me.name]],async v=>{if(!v.name.trim())throw new Error('Имя пустое');await F.updateDoc(F.doc(db,'users',me.id),v);me.name=v.name})},
  passw(){modal('Смена пароля',[['old','Текущий пароль','password'],['nw','Новый пароль','password']],async v=>{await A.reauthenticateWithCredential(auth.currentUser,A.EmailAuthProvider.credential(me.email,v.old));await A.updatePassword(auth.currentUser,v.nw);alert('Пароль изменён')})},
  resetMe(){A.sendPasswordResetEmail(auth,me.email).then(()=>alert('Письмо отправлено')).catch(fail)},
- dark(){$('#theme').click()},
+ light(){setTheme(false);render()},night(){setTheme(true);render()},
  logout(){A.signOut(auth)}
 };
 document.addEventListener('click',async e=>{
